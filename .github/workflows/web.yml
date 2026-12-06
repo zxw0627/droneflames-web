@@ -1,0 +1,40 @@
+name: Web 中文版
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: unpack payload
+        run: |
+          git clone --depth 1 https://github.com/makkaX2/DroneFlames-PC-Port.git src
+          cd src
+          unzip -o ../payload.zip -d .
+          ls -l _patch.py build_ci.sh
+      - name: build
+        working-directory: src
+        run: bash build_ci.sh
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: src/build/web
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4
