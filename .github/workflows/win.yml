@@ -1,0 +1,49 @@
+name: Windows 中文版
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - name: install godot
+        shell: pwsh
+        run: |
+          $b = "https://github.com/godotengine/godot/releases/download/4.7.2-stable"
+          curl.exe -fL --retry 3 -o g.zip "$b/Godot_v4.7.2-stable_win64.exe.zip"
+          Expand-Archive g.zip -DestinationPath .
+          $exe = (Get-ChildItem -Filter "*_win64.exe" | Select-Object -First 1).FullName
+          "GODOT_EXE=$exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: install templates
+        shell: pwsh
+        run: |
+          $b = "https://github.com/godotengine/godot/releases/download/4.7.2-stable"
+          curl.exe -fL --retry 3 -o t.tpz "$b/Godot_v4.7.2-stable_export_templates.tpz"
+          Expand-Archive t.tpz -DestinationPath t
+          $d = "$env:APPDATA\Godot\export_templates\4.7.2.stable"
+          New-Item -ItemType Directory -Force -Path $d | Out-Null
+          Copy-Item "t\templates\windows_*" $d
+          Get-ChildItem $d | Select-Object Name, Length
+      - name: source and patch
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/makkaX2/DroneFlames-PC-Port.git src
+          cd src
+          unzip -o ../payload.zip -d .
+          python3 _patch.py
+      - name: export exe
+        shell: bash
+        run: |
+          cd src
+          "$GODOT_EXE" --headless --path . --import || true
+          mkdir -p build/win
+          "$GODOT_EXE" --headless --path . --export-release "Windows Desktop" build/win/DroneFlames.exe
+          ls -lh build/win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DroneFlames-Windows-zh
+          path: src/build/win/
+          if-no-files-found: error
