@@ -26,13 +26,14 @@ jobs:
           $d = "$env:APPDATA\Godot\export_templates\4.7.2.stable"
           New-Item -ItemType Directory -Force -Path $d | Out-Null
           Copy-Item "t\templates\windows_*" $d
-          Get-ChildItem $d | Select-Object Name, Length
       - name: source and patch
         shell: bash
         run: |
           git clone --depth 1 https://github.com/makkaX2/DroneFlames-PC-Port.git src
           cd src
           unzip -o ../payload.zip -d .
+          cp ../autopilot.gd ./autopilot.gd
+          grep -c "_economy" autopilot.gd
           python3 _patch.py
       - name: export exe
         shell: bash
