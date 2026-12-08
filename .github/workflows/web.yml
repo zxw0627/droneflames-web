@@ -21,7 +21,9 @@ jobs:
           git clone --depth 1 https://github.com/makkaX2/DroneFlames-PC-Port.git src
           cd src
           unzip -o ../payload.zip -d .
-          ls -l _patch.py build_ci.sh
+          cp ../autopilot.gd ./autopilot.gd
+          grep -c "_economy" autopilot.gd
+          cp ../langfix.py ./langfix.py || true
       - name: build
         working-directory: src
         run: bash build_ci.sh
