@@ -28,6 +28,12 @@ jobs:
           python3 ../fontfix2.py zh_font.ttc
           ls -l zh_font.ttc
           cp ../langfix.py ./langfix.py || true
+          if grep -q "allow_hidpi" project.godot; then
+            sed -i "s|^window/dpi/allow_hidpi=.*|window/dpi/allow_hidpi=false|" project.godot
+          else
+            sed -i "/^\[display\]/a window/dpi/allow_hidpi=false" project.godot
+          fi
+          grep -n "allow_hidpi\|viewport_width" project.godot
       - name: build
         working-directory: src
         run: bash build_ci.sh
