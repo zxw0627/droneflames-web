@@ -1,17 +1,20 @@
 extends Node
-## 我方自动运营（v6 · 稳定优先，带 FPS 自保）
-## 复用游戏自带 AiBots，四层保护避免大战后期压死主线程：
-##   1) FPS 自保：连续 5 秒低于 26 帧 → 自动降级（停经济/扩张/打击/无人机）
-##   2) 自适应间隔：一轮跑超过 90ms 就拉长（4s → 12s），跑得快再收回
-##   3) 双通道分轮：奇数轮军事（_think），偶数轮经济（trader 人格 _build）
-##   4) 火力分级：正常 auto_strike=1（只打军事），降级时=0
-## 关掉：DF_AUTOPILOT=0；只关资源：DF_INF=0
+## 我方自动运营（v7 · 稳定优先）
+## 复用游戏自带 AiBots，五层保护避免卡死：
+##   1) 低水位补货：资源掉到 100 万以下才写一次，绝不每帧改数值
+##      （每帧写 money 会让建造面板无限重算，点建造就卡死）
+##   2) FPS 自保：连续 5 秒低于 26 帧 → 降级（停经济/扩张/打击/无人机）
+##   3) 自适应间隔：一轮超过 90ms 就拉长（4s → 12s），跑得快再收回
+##   4) 双通道分轮：奇数轮军事（_think），偶数轮经济（trader 人格 _build）
+##   5) 火力分级：正常 auto_strike=1（只打军事），降级时=0
+## 关掉 AI：DF_AUTOPILOT=0；只关资源：DF_INF=0
 
 const INTERVAL_MIN := 4.0
 const INTERVAL_MAX := 12.0
 const BUDGET_MS := 90.0
-const CHEAT_TICK := 1.0
-const RICH := 9999999
+const CHEAT_TICK := 2.0
+const KEEP := 1000000
+const MISSILE_KEEP := 200
 const NEUTRAL_EVERY := 6
 const FPS_LOW := 26.0
 const FPS_HOLD := 5.0
@@ -34,7 +37,7 @@ func _ready() -> void:
 		_on = false
 	if OS.get_environment("DF_INF") == "0":
 		_inf = false
-	print("[AutoPilot] " + ("启用（自适应 4~12 秒 · 稳定模式）" if _on else "已关闭") + (" · 资源无限" if _inf else ""))
+	print("[AutoPilot] " + ("启用（自适应 4~12 秒 · 稳定模式）" if _on else "已关闭") + (" · 资源补给" if _inf else ""))
 
 func _process(dt: float) -> void:
 	if _gw == null:
@@ -100,7 +103,7 @@ func _step() -> void:
 	if ai == null or not ai.has_method("_think"):
 		return
 
-	# 时间没走（暂停/菜单）就别烧 CPU
+	# 暂停/菜单里时间不走，就别烧 CPU
 	var t: float = float(gw.game_time)
 	if t == _last_time:
 		return
@@ -144,18 +147,30 @@ func _fill() -> void:
 	var c = gw.player
 	if c == null:
 		return
-	c.money = RICH
-	c.metal = RICH
-	c.wood = RICH
-	c.oil = RICH
-	c.titanium = RICH
-	c.precious = RICH
-	c.food = RICH
-	c.goods = RICH
-	c.fuel = RICH
-	c.power_cap = RICH
+	# 低水位补货：只有掉到 KEEP 以下才写一次。
+	# 每帧改 money 会让建造面板被资源变更事件刷爆 → 点建造就卡死。
+	if c.money < KEEP:
+		c.money = KEEP
+	if c.metal < KEEP:
+		c.metal = KEEP
+	if c.wood < KEEP:
+		c.wood = KEEP
+	if c.oil < KEEP:
+		c.oil = KEEP
+	if c.titanium < KEEP:
+		c.titanium = KEEP
+	if c.precious < KEEP:
+		c.precious = KEEP
+	if c.food < KEEP:
+		c.food = KEEP
+	if c.goods < KEEP:
+		c.goods = KEEP
+	if c.fuel < KEEP:
+		c.fuel = KEEP
+	# 导弹只在打空时补
 	for i in range(c.missile_stock.size()):
-		c.missile_stock[i] = RICH
+		if c.missile_stock[i] < MISSILE_KEEP:
+			c.missile_stock[i] = MISSILE_KEEP
 
 func _unlock(c) -> void:
 	var gw = _gw
