@@ -22,8 +22,10 @@ jobs:
           cd src
           unzip -o ../payload.zip -d .
           cp ../autopilot.gd ./autopilot.gd
+          mkdir -p translations
+          cp zh.po translations/zh.po
           pip install --quiet fonttools
-          python3 ../fontfix.py zh_font.ttc
+          python3 ../fontfix2.py zh_font.ttc
           ls -l zh_font.ttc
           cp ../langfix.py ./langfix.py || true
       - name: build
