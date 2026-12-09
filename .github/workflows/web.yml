@@ -22,7 +22,9 @@ jobs:
           cd src
           unzip -o ../payload.zip -d .
           cp ../autopilot.gd ./autopilot.gd
-          grep -c "_economy" autopilot.gd
+          pip install --quiet fonttools
+          python3 ../fontfix.py zh_font.ttc
+          ls -l zh_font.ttc
           cp ../langfix.py ./langfix.py || true
       - name: build
         working-directory: src
