@@ -26,17 +26,31 @@ jobs:
           cp zh.po translations/zh.po
           pip install --quiet fonttools
           python3 ../fontfix2.py zh_font.ttc
-          ls -l zh_font.ttc
           cp ../langfix.py ./langfix.py || true
-          if grep -q "allow_hidpi" project.godot; then
-            sed -i "s|^window/dpi/allow_hidpi=.*|window/dpi/allow_hidpi=false|" project.godot
-          else
-            sed -i "/^\[display\]/a window/dpi/allow_hidpi=false" project.godot
-          fi
-          grep -n "allow_hidpi\|viewport_width" project.godot
+          sed -i "s|^window/stretch/aspect=.*|window/stretch/aspect=\"keep\"|" project.godot
+          grep -q "window/stretch/aspect" project.godot || sed -i "/^\[display\]/a window/stretch/aspect=\"keep\"" project.godot
+          sed -i "s|^window/dpi/allow_hidpi=.*|window/dpi/allow_hidpi=true|" project.godot
+          grep -q "window/dpi/allow_hidpi" project.godot || sed -i "/^\[display\]/a window/dpi/allow_hidpi=true" project.godot
+          grep -nE "stretch/aspect|allow_hidpi" project.godot
       - name: build
         working-directory: src
         run: bash build_ci.sh
+      - name: dpr clamp
+        working-directory: src
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("build/web/index.html")
+          s = p.read_text(encoding="utf-8")
+          js = "<script>(function(){var H=720,W=1280;try{Object.defineProperty(window,'devicePixelRatio',{get:function(){var h=window.innerHeight||1,w=window.innerWidth||1;var d=Math.min(H/h,W/w);if(d<1){d=1;}if(d>2){d=2;}return d;},configurable:true});}catch(e){}})();</script>"
+          if "defineProperty(window,'devicePixelRatio'" not in s:
+              s = s.replace("</head>", js + "</head>", 1)
+              p.write_text(s, encoding="utf-8")
+              print("DPR 已注入")
+          else:
+              print("DPR 已存在")
+          PY
+          grep -c devicePixelRatio build/web/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
