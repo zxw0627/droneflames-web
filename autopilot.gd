@@ -1,11 +1,17 @@
 extends Node
-## 我方自动运营（最强模式）
-## 直接借用游戏自带的 AiBots（原本只驱动电脑国家），每 2 秒让 AI 替玩家国家做一轮。
-## 关掉：启动时设环境变量 DF_AUTOPILOT=0；只关资源无限：DF_INF=0
+## 我方自动运营（v5 · 稳定优先）
+## 复用游戏自带 AiBots，但加了三层保护，避免大战后期压死主线程：
+##   1) 自适应间隔：一轮跑太久自动拉长（4s → 12s），跑得快再收回来
+##   2) 双通道分轮：奇数轮军事（_think），偶数轮经济（trader 人格 _build）
+##   3) 火力降级：auto_strike 用 1（只打军事目标），不再打一切
+## 关掉：DF_AUTOPILOT=0；只关资源：DF_INF=0
 
-const INTERVAL := 2.0
-const CHEAT_TICK := 0.5
+const INTERVAL_MIN := 4.0
+const INTERVAL_MAX := 12.0
+const BUDGET_MS := 90.0
+const CHEAT_TICK := 1.0
 const RICH := 9999999
+const NEUTRAL_EVERY := 6
 
 var _acc: float = 0.0
 var _cacc: float = 0.0
@@ -13,7 +19,9 @@ var _inf: bool = true
 var _gw = null
 var _on: bool = true
 var _logged: bool = false
-var _xacc: float = 0.0
+var _iv: float = INTERVAL_MIN
+var _round: int = 0
+var _last_time: float = -1.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -21,7 +29,7 @@ func _ready() -> void:
 		_on = false
 	if OS.get_environment("DF_INF") == "0":
 		_inf = false
-	print("[AutoPilot] " + ("启用（2 秒一轮 · 最强模式）" if _on else "已关闭") + (" · 资源无限" if _inf else ""))
+	print("[AutoPilot] " + ("启用（自适应 4~12 秒 · 稳定模式）" if _on else "已关闭") + (" · 资源无限" if _inf else ""))
 
 func _process(dt: float) -> void:
 	if _gw == null:
@@ -32,18 +40,16 @@ func _process(dt: float) -> void:
 			print("[AutoPilot] 已连上世界")
 			_logged = true
 
-	# 资源无限：独立于 AI 托管，关掉 AI 也照样补
 	if _inf:
 		_cacc += dt
 		if _cacc >= CHEAT_TICK:
 			_cacc = 0.0
 			_fill()
 
-	# AI 运营
 	if not _on:
 		return
 	_acc += dt
-	if _acc < INTERVAL:
+	if _acc < _iv:
 		return
 	_acc = 0.0
 	_step()
@@ -71,29 +77,39 @@ func _step() -> void:
 	if bool(c.eliminated):
 		return
 	var ai = gw.ai
-	if ai == null:
+	if ai == null or not ai.has_method("_think"):
 		return
-	if not ai.has_method("_think"):
-		return
-	_unlock(c)
-	_force_persona(ai, c)
 
-	# 临时把"玩家"标记摘掉，让 AI 把我国当普通国家来运营，跑完立刻还原
+	# 时间没走（暂停/菜单）就别烧 CPU
+	var t: float = float(gw.game_time)
+	if t == _last_time:
+		return
+	_last_time = t
+
+	_round += 1
+	var t0: int = Time.get_ticks_msec()
+
+	_unlock(c)
 	var was: bool = bool(c.is_player)
 	c.is_player = false
-	ai._think(c)          # 军国主义：修建筑 / 征兵 / 防守 / 进攻
-	_economy(ai, c)       # 商人通道：补矿场农场工厂电站
+
+	if _round % 2 == 1:
+		_force_persona(ai, c)
+		ai._think(c)                 # 军事：修建筑 / 征兵 / 防守 / 进攻
+	else:
+		_economy(ai, c)              # 经济：repair + build（商人人格）
+
+	if _round % NEUTRAL_EVERY == 0 and ai.has_method("_take_neutral"):
+		ai._take_neutral(c)          # 扩张中立地
+
 	c.is_player = was
 
-	_xacc += INTERVAL
-	if _xacc >= 10.0:
-		_xacc = 0.0
-		var was2: bool = bool(c.is_player)
-		c.is_player = false
-		if ai.has_method("_take_neutral"):
-			ai._take_neutral(c)   # 扩张中立地
-		c.is_player = was2
-
+	# 自适应：一轮太贵就拉长间隔，太快就慢慢收回
+	var cost: float = float(Time.get_ticks_msec() - t0)
+	if cost > BUDGET_MS:
+		_iv = min(INTERVAL_MAX, _iv + 1.0)
+	elif cost < BUDGET_MS * 0.35:
+		_iv = max(INTERVAL_MIN, _iv - 0.5)
 
 func _fill() -> void:
 	if not _inf:
@@ -104,7 +120,6 @@ func _fill() -> void:
 	var c = gw.player
 	if c == null:
 		return
-	# 只补玩家自己，敌方一个字节都不动
 	c.money = RICH
 	c.metal = RICH
 	c.wood = RICH
@@ -118,35 +133,27 @@ func _fill() -> void:
 	for i in range(c.missile_stock.size()):
 		c.missile_stock[i] = RICH
 
-
 func _unlock(c) -> void:
-	# 打开游戏自带的"玩家自动指挥"三件套（auto_cmd.gd 只对玩家生效）
 	var gw = _gw
 	if gw == null:
 		return
 	var ops = gw.ops
 	if ops != null:
-		ops.auto_orders[c.id] = true          # 炮兵/烟雾/医疗 自动下令
+		ops.auto_orders[c.id] = true
 	var mil = gw.mil
 	if mil != null:
-		mil.auto_strike[c.id] = 2             # 0=关 1=只打军事 2=打一切
-		mil.auto_drones[c.id] = true          # 无人机自动出击
-
+		mil.auto_strike[c.id] = 1
+		mil.auto_drones[c.id] = true
 
 func _force_persona(ai, c) -> void:
-	# 军国主义：aggr 0.9、最全兵种表、30 秒一轮（其余人格是 45~120 秒）
-	if ai == null:
-		return
-	if ai.personas == null:
+	if ai == null or ai.personas == null:
 		return
 	var cur: Dictionary = ai.personas.get(c.id, {})
 	if String(cur.get("id", "")) == "militarist":
 		return
 	ai.personas[c.id] = AiPersona.by_id("militarist")
 
-
 func _economy(ai, c) -> void:
-	# 临时换成商人人格（trade 0.95，建造表偏经济基建），跑完立刻换回
 	if ai == null or ai.personas == null:
 		return
 	var keep: Dictionary = ai.personas.get(c.id, {})
