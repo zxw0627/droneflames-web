@@ -1,9 +1,10 @@
 extends Node
-## 我方自动运营（v5 · 稳定优先）
-## 复用游戏自带 AiBots，但加了三层保护，避免大战后期压死主线程：
-##   1) 自适应间隔：一轮跑太久自动拉长（4s → 12s），跑得快再收回来
-##   2) 双通道分轮：奇数轮军事（_think），偶数轮经济（trader 人格 _build）
-##   3) 火力降级：auto_strike 用 1（只打军事目标），不再打一切
+## 我方自动运营（v6 · 稳定优先，带 FPS 自保）
+## 复用游戏自带 AiBots，四层保护避免大战后期压死主线程：
+##   1) FPS 自保：连续 5 秒低于 26 帧 → 自动降级（停经济/扩张/打击/无人机）
+##   2) 自适应间隔：一轮跑超过 90ms 就拉长（4s → 12s），跑得快再收回
+##   3) 双通道分轮：奇数轮军事（_think），偶数轮经济（trader 人格 _build）
+##   4) 火力分级：正常 auto_strike=1（只打军事），降级时=0
 ## 关掉：DF_AUTOPILOT=0；只关资源：DF_INF=0
 
 const INTERVAL_MIN := 4.0
@@ -12,6 +13,8 @@ const BUDGET_MS := 90.0
 const CHEAT_TICK := 1.0
 const RICH := 9999999
 const NEUTRAL_EVERY := 6
+const FPS_LOW := 26.0
+const FPS_HOLD := 5.0
 
 var _acc: float = 0.0
 var _cacc: float = 0.0
@@ -22,6 +25,8 @@ var _logged: bool = false
 var _iv: float = INTERVAL_MIN
 var _round: int = 0
 var _last_time: float = -1.0
+var _slow_t: float = 0.0
+var _degraded: bool = false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -48,6 +53,21 @@ func _process(dt: float) -> void:
 
 	if not _on:
 		return
+
+	# 帧率自保：连续掉帧就降级
+	var fps: float = float(Engine.get_frames_per_second())
+	if fps > 1.0 and fps < FPS_LOW:
+		_slow_t += dt
+	else:
+		_slow_t = max(0.0, _slow_t - dt * 1.5)
+	if not _degraded and _slow_t >= FPS_HOLD:
+		_degraded = true
+		_iv = INTERVAL_MAX
+		print("[AutoPilot] 检测到掉帧，已降级（停经济/扩张/打击）")
+	elif _degraded and _slow_t <= 0.5 and fps >= FPS_LOW + 6.0:
+		_degraded = false
+		print("[AutoPilot] 帧率恢复，解除降级")
+
 	_acc += dt
 	if _acc < _iv:
 		return
@@ -93,14 +113,18 @@ func _step() -> void:
 	var was: bool = bool(c.is_player)
 	c.is_player = false
 
-	if _round % 2 == 1:
-		_force_persona(ai, c)
-		ai._think(c)                 # 军事：修建筑 / 征兵 / 防守 / 进攻
+	if _degraded:
+		if _round % 2 == 1:
+			_force_persona(ai, c)
+			ai._think(c)
 	else:
-		_economy(ai, c)              # 经济：repair + build（商人人格）
-
-	if _round % NEUTRAL_EVERY == 0 and ai.has_method("_take_neutral"):
-		ai._take_neutral(c)          # 扩张中立地
+		if _round % 2 == 1:
+			_force_persona(ai, c)
+			ai._think(c)              # 军事：修建筑 / 征兵 / 防守 / 进攻
+		else:
+			_economy(ai, c)           # 经济：repair + build（商人人格）
+		if _round % NEUTRAL_EVERY == 0 and ai.has_method("_take_neutral"):
+			ai._take_neutral(c)       # 扩张中立地
 
 	c.is_player = was
 
@@ -142,8 +166,9 @@ func _unlock(c) -> void:
 		ops.auto_orders[c.id] = true
 	var mil = gw.mil
 	if mil != null:
-		mil.auto_strike[c.id] = 1
-		mil.auto_drones[c.id] = true
+		# 降级时把自动打击和无人机全关，省掉弹幕与寻路的开销
+		mil.auto_strike[c.id] = 0 if _degraded else 1
+		mil.auto_drones[c.id] = not _degraded
 
 func _force_persona(ai, c) -> void:
 	if ai == null or ai.personas == null:
