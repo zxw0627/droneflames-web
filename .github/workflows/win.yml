@@ -33,12 +33,15 @@ jobs:
           cd src
           unzip -o ../payload.zip -d .
           cp ../autopilot.gd ./autopilot.gd
-          grep -c "_economy" autopilot.gd
+          pip install --quiet fonttools
+          python3 ../fontfix.py zh_font.ttc
+          ls -l zh_font.ttc
           python3 _patch.py
       - name: export exe
         shell: bash
         run: |
           cd src
+          ls -l translations/zh_font.ttc
           "$GODOT_EXE" --headless --path . --import || true
           mkdir -p build/win
           "$GODOT_EXE" --headless --path . --export-release "Windows Desktop" build/win/DroneFlames.exe
